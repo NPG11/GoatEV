@@ -2,10 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import CardPicker from "@/components/CardPicker";
-import CoachPanel from "@/components/CoachPanel";
+import CoachPanel, { type Answer } from "@/components/CoachPanel";
 import HandForm, { type HandState } from "@/components/HandForm";
 import PokerTable from "@/components/PokerTable";
-import { ApiError, askCoach, validateHand, type CoachOut, type HandIn, type Position } from "@/lib/api";
+import { ApiError, streamCoach, validateHand, type HandIn, type Position } from "@/lib/api";
 import type { Unit } from "@/lib/format";
 
 // Starts on a real example so the screen isn't empty.
@@ -59,9 +59,9 @@ export default function Home() {
   const [unit, setUnit] = useState<Unit>("chips");
   const [picking, setPicking] = useState<PickTarget | null>(null);
   const [serverErrors, setServerErrors] = useState<string[]>([]);
-  const [asking, setAsking] = useState(false);
-  const [result, setResult] = useState<CoachOut | null>(null);
-  const [resultFor, setResultFor] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);          // from click until the explanation is done
+  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [answerFor, setAnswerFor] = useState<string | null>(null);
   const [coachErrors, setCoachErrors] = useState<string[]>([]);
 
   const localErrors = quickErrors(hand);
@@ -100,10 +100,17 @@ export default function Home() {
     if (errors.length > 0 || asking) return;
     setAsking(true);
     setCoachErrors([]);
+    setAnswer(null);
+    setAnswerFor(requestKey);
     try {
-      const r = await askCoach(request);
-      setResult(r);
-      setResultFor(requestKey);
+      await streamCoach(request, {
+        // 1. the engine's decision: show the verdict and numbers right away
+        onDecision: (decision) => setAnswer({ decision, draft: "", done: null }),
+        // 2. Claude's words as they're written
+        onDelta: (text) => setAnswer((a) => (a ? { ...a, draft: a.draft + text } : a)),
+        // 3. the final, checked explanation (may replace the draft)
+        onDone: (done) => setAnswer((a) => (a ? { ...a, done } : a)),
+      });
     } catch (e) {
       setCoachErrors(e instanceof ApiError ? e.errors : ["Something went wrong. Try again."]);
     } finally {
@@ -182,10 +189,10 @@ export default function Home() {
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            {result && resultFor !== requestKey && !asking && (
+            {answer && answerFor !== requestKey && !asking && (
               <div className="callout" role="status">You changed the hand. Ask the coach again to update this answer.</div>
             )}
-            <CoachPanel result={result} asking={asking} errors={coachErrors} unit={unit} />
+            <CoachPanel answer={answer} waiting={asking && !answer} errors={coachErrors} unit={unit} />
           </div>
         </div>
 

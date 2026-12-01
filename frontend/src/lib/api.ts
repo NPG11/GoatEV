@@ -118,5 +118,68 @@ async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promi
 export const askCoach = (hand: CoachIn, signal?: AbortSignal) =>
   post<CoachOut>("/coach", hand, signal);
 
+// ---------------------------------------------------------------------------
+// Streaming: /coach/stream sends Server-Sent Events
+//   decision -> verdict, options, numbers (from the engine, ~1-2s)
+//   delta    -> a piece of Claude's explanation (many of these)
+//   done     -> the final, number-checked explanation
+// ---------------------------------------------------------------------------
+
+type ExplanationFields = "verdict" | "explanation" | "explained_by" | "explain_note" | "claude_attempts";
+export type DecisionEvent = Omit<CoachOut, ExplanationFields> & { verdict: string };
+export type DoneEvent = Pick<CoachOut, ExplanationFields> & { replaced: boolean };
+
+export interface StreamHandlers {
+  onDecision: (d: DecisionEvent) => void;
+  onDelta: (text: string) => void;
+  onDone: (d: DoneEvent) => void;
+}
+
+/** POST the hand and call the handlers as each event arrives.
+ *  (The browser's EventSource only does GET, so we read the stream ourselves.) */
+export async function streamCoach(hand: CoachIn, on: StreamHandlers, signal?: AbortSignal): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/coach/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify(hand),
+      signal,
+    });
+  } catch (e) {
+    if ((e as Error).name === "AbortError") throw e;
+    throw new ApiError([`Can't reach the coach server at ${API_URL}. Is it running?`]);
+  }
+  if (!res.ok || !res.body) {
+    throw new ApiError(errorsFrom(await res.json().catch(() => null)));
+  }
+
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  let gotDone = false;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    // Events are separated by a blank line; the last piece may be incomplete.
+    const blocks = buffer.split("\n\n");
+    buffer = blocks.pop() ?? "";
+    for (const block of blocks) {
+      let event = "message";
+      let data = "";
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event: ")) event = line.slice(7);
+        else if (line.startsWith("data: ")) data += line.slice(6);
+      }
+      if (!data) continue;
+      const payload = JSON.parse(data);
+      if (event === "decision") on.onDecision(payload);
+      else if (event === "delta") on.onDelta(payload.text);
+      else if (event === "done") { gotDone = true; on.onDone(payload); }
+    }
+  }
+  if (!gotDone) throw new ApiError(["The connection dropped before the coach finished. Try again."]);
+}
+
 export const validateHand = (hand: HandIn, signal?: AbortSignal) =>
   post<ValidateOut>("/validate", hand, signal);

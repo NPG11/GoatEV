@@ -6,7 +6,8 @@ import pytest
 
 from goatev_engine.decision import decide
 from goatev_engine.explain import (
-    MODEL, explain, find_bad_numbers, mentions_other_play, template_explanation,
+    MODEL, explain, explain_stream, find_bad_numbers, mentions_other_play,
+    template_explanation,
 )
 from goatev_engine.facts import allowed_numbers, build_facts
 from goatev_engine.scenario import Scenario
@@ -33,19 +34,50 @@ def reply(text, stop_reason="end_turn"):
                            content=[SimpleNamespace(type="text", text=text)])
 
 
+class _FakeStream:
+    """Mimics the SDK's `with client.beta.messages.stream(...) as stream:` object."""
+    def __init__(self, message, chunk=12, fail_after=None):
+        self.message = message
+        text = message.content[0].text if message.content else ""
+        self.text_stream = self._pieces(text, chunk, fail_after)
+
+    @staticmethod
+    def _pieces(text, chunk, fail_after):
+        for i in range(0, len(text), chunk):
+            if fail_after is not None and i >= fail_after:
+                raise ConnectionError("stream dropped")
+            yield text[i:i + chunk]
+
+    def get_final_message(self):
+        return self.message
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
 class FakeClient:
-    """Returns queued replies in order and records every request."""
-    def __init__(self, *replies, error=None):
+    """Returns queued replies in order (normal or streamed) and records every request."""
+    def __init__(self, *replies, error=None, fail_stream_after=None):
         self.replies = list(replies)
         self.calls = []
         self.error = error
-        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+        self.fail_stream_after = fail_stream_after
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create, stream=self._stream))
 
     def _create(self, **kwargs):
         self.calls.append(kwargs)
         if self.error:
             raise self.error
         return self.replies.pop(0)
+
+    def _stream(self, **kwargs):
+        self.calls.append({**kwargs, "streamed": True})
+        if self.error:
+            raise self.error
+        return _FakeStream(self.replies.pop(0), fail_after=self.fail_stream_after)
 
 
 def good_text(f):
@@ -196,3 +228,53 @@ def test_api_error_falls_back_to_template(decision):
     e = explain(SPOT, decision, client=FakeClient(error=ConnectionError("offline")))
     assert e.source == "template"
     assert "offline" in e.error
+
+
+# --- streaming ------------------------------------------------------------------------------
+
+def run_stream(decision, client, **kw):
+    steps = list(explain_stream(SPOT, decision, client=client, **kw))
+    deltas = [v for k, v in steps if k == "delta"]
+    finals = [v for k, v in steps if k == "final"]
+    assert len(finals) == 1 and steps[-1][0] == "final"   # exactly one final, always last
+    return deltas, finals[0]
+
+
+def test_stream_sends_pieces_then_a_checked_final(decision, facts):
+    deltas, final = run_stream(decision, FakeClient(reply(good_text(facts))))
+    assert len(deltas) > 1                          # it really came in pieces
+    assert "".join(deltas) == good_text(facts)      # pieces add up to the whole text
+    assert final.source == "claude" and final.body == good_text(facts)
+    assert final.replaced is False
+
+
+def test_stream_uses_the_streaming_call(decision, facts):
+    client = FakeClient(reply(good_text(facts)))
+    run_stream(decision, client)
+    assert client.calls[0]["streamed"] and client.calls[0]["fallbacks"] == "default"
+
+
+def test_stream_bad_draft_is_replaced_by_the_checked_retry(decision, facts):
+    client = FakeClient(reply("You have 99% equity, raise to $31.50."), reply(good_text(facts)))
+    deltas, final = run_stream(decision, client)
+    assert "99%" in "".join(deltas)                 # the draft was shown live...
+    assert final.replaced is True                   # ...and gets swapped
+    assert final.body == good_text(facts) and final.attempts == 2
+
+
+def test_stream_two_bad_drafts_end_on_the_template(decision):
+    _, final = run_stream(decision, FakeClient(reply("99% equity."), reply("Still 99%.")))
+    assert final.source == "template" and final.replaced is True
+
+
+def test_stream_dropped_midway_ends_on_the_template(decision, facts):
+    client = FakeClient(reply(good_text(facts)), fail_stream_after=24)
+    deltas, final = run_stream(decision, client)
+    assert deltas                                    # some text was already shown
+    assert final.source == "template" and final.replaced is True
+    assert "dropped" in final.error
+
+
+def test_stream_without_claude_is_just_the_template(decision):
+    deltas, final = run_stream(decision, None, use_claude=False)
+    assert deltas == [] and final.source == "template" and final.replaced is False

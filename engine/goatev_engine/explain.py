@@ -81,6 +81,7 @@ class Explanation:
     facts: dict = field(default_factory=dict)
     error: str | None = None         # why Claude wasn't used, if it wasn't
     attempts: int = 0                # Claude requests made (2 = first text failed the check)
+    replaced: bool = False           # streaming: the draft shown live was swapped for this text
 
 
 # ---------------------------------------------------------------------------
@@ -155,9 +156,9 @@ def _default_client():
     return anthropic.Anthropic()
 
 
-def _ask_claude(client, messages: list) -> tuple[str, list]:
-    """One request. Returns (text, content_blocks). Raises on refusal."""
-    response = client.beta.messages.create(
+def _request(messages: list) -> dict:
+    """The request settings shared by the normal and the streaming call."""
+    return dict(
         model=MODEL,
         max_tokens=MAX_TOKENS,
         system=SYSTEM_PROMPT,
@@ -167,10 +168,87 @@ def _ask_claude(client, messages: list) -> tuple[str, list]:
         fallbacks="default",
         messages=messages,
     )
-    if response.stop_reason == "refusal":
+
+
+def _text_of(message) -> tuple[str, list]:
+    if message.stop_reason == "refusal":
         raise RuntimeError("Claude declined to write this explanation")
-    text = "".join(b.text for b in response.content if b.type == "text").strip()
-    return text, response.content
+    text = "".join(b.text for b in message.content if b.type == "text").strip()
+    return text, message.content
+
+
+def _ask_claude(client, messages: list) -> tuple[str, list]:
+    """One request, whole answer at once. Returns (text, content_blocks)."""
+    return _text_of(client.beta.messages.create(**_request(messages)))
+
+
+def _stream_claude(client, messages: list):
+    """One request, streamed: yields text pieces as Claude writes them,
+    then RETURNS (text, content_blocks) - read it with `yield from`."""
+    with client.beta.messages.stream(**_request(messages)) as stream:
+        for piece in stream.text_stream:
+            yield piece
+        final = stream.get_final_message()
+    return _text_of(final)
+
+
+def verdict_line(s: Scenario, d: Decision) -> str:
+    """The code-written headline, e.g. "Call $10 · EV $19.34 (9.7 BB)"."""
+    return _Session(s, d).verdict
+
+
+class _Session:
+    """Everything one explanation needs: the facts, the verdict, and how to
+    build the final Explanation (from Claude or the template)."""
+
+    def __init__(self, s: Scenario, d: Decision):
+        self.d = d
+        self.facts = build_facts(s, d)
+        rec = self.facts["recommendation"]
+        self.verdict = rec["play"].capitalize() + f" · EV {rec['ev']}"
+        if rec["close_spot"]:
+            self.verdict += " · close spot"
+        self.messages = [{"role": "user", "content":
+                          "FACT SHEET:\n" + json.dumps(self.facts, indent=2)}]
+        self.attempts = 0
+
+    def template(self, bad=(), error=None) -> Explanation:
+        return Explanation(self.verdict, template_explanation(self.facts), "template",
+                           check_passed=True, bad_numbers=list(bad),
+                           limitations=self.d.limitations, facts=self.facts,
+                           error=error, attempts=self.attempts)
+
+    def claude(self, text: str, first_bad=()) -> Explanation:
+        return Explanation(self.verdict, text, "claude", check_passed=True,
+                           bad_numbers=list(first_bad), limitations=self.d.limitations,
+                           facts=self.facts, attempts=self.attempts)
+
+    def problems(self, text: str) -> tuple[list[str], list[str]]:
+        """(bad numbers, problem descriptions) - empty lists = text passed."""
+        bad = find_bad_numbers(text, self.facts)
+        problems = []
+        if bad:
+            problems.append("these numbers are not in the fact sheet: " + ", ".join(bad))
+        if mentions_other_play(text, self.facts):
+            problems.append("it suggests a play other than the recommendation")
+        return bad, problems
+
+    def finish(self, client, text: str, content: list) -> Explanation:
+        """Check Claude's first answer; one retry with feedback; then the template."""
+        bad, problems = self.problems(text)
+        if not problems:
+            return self.claude(text)
+        self.messages += [
+            {"role": "assistant", "content": content},
+            {"role": "user", "content": "Please rewrite it. Problem: " + "; ".join(problems)
+             + ". Use only numbers exactly as written in the fact sheet."},
+        ]
+        self.attempts = 2
+        text, _ = _ask_claude(client, self.messages)
+        bad2, problems2 = self.problems(text)
+        if problems2:
+            return self.template(bad2, error="Claude's text failed the number check twice")
+        return self.claude(text, first_bad=bad)
 
 
 def explain(
@@ -180,67 +258,62 @@ def explain(
     client=None,
     use_claude: bool = True,
 ) -> Explanation:
-    """Explain the coach's decision for this scenario.
+    """Explain the coach's decision for this scenario (whole answer at once).
 
     client:     an anthropic.Anthropic() (or a test double). Created if None.
     use_claude: False = skip Claude and use the template (offline / tests).
     """
-    d = decision or decide(s)
-    facts = build_facts(s, d)
-    verdict = facts["recommendation"]["play"].capitalize()
-    verdict += f" · EV {facts['recommendation']['ev']}"
-    if facts["recommendation"]["close_spot"]:
-        verdict += " · close spot"
-
-    attempts = 0
-
-    def from_template(bad=(), error=None):
-        return Explanation(verdict, template_explanation(facts), "template",
-                           check_passed=True, bad_numbers=list(bad),
-                           limitations=d.limitations, facts=facts, error=error,
-                           attempts=attempts)
-
+    session = _Session(s, decision or decide(s))
     if not use_claude:
-        return from_template()
-
+        return session.template()
     try:
         client = client or _default_client()
-        messages = [{"role": "user", "content":
-                     "FACT SHEET:\n" + json.dumps(facts, indent=2)}]
-        attempts = 1
-        text, content = _ask_claude(client, messages)
-        bad = find_bad_numbers(text, facts)
-        wrong_play = mentions_other_play(text, facts)
-
-        if bad or wrong_play:
-            first_bad = bad
-            # One retry, telling Claude exactly what was wrong.
-            problems = []
-            if bad:
-                problems.append("these numbers are not in the fact sheet: " + ", ".join(bad))
-            if wrong_play:
-                problems.append("it suggests a play other than the recommendation")
-            messages += [
-                {"role": "assistant", "content": content},
-                {"role": "user", "content":
-                 "Please rewrite it. Problem: " + "; ".join(problems) +
-                 ". Use only numbers exactly as written in the fact sheet."},
-            ]
-            attempts = 2
-            text, content = _ask_claude(client, messages)
-            bad = find_bad_numbers(text, facts)
-            wrong_play = mentions_other_play(text, facts)
-            if bad or wrong_play:
-                return from_template(bad, error="Claude's text failed the number check twice")
-            return Explanation(verdict, text, "claude", check_passed=True,
-                               bad_numbers=first_bad, limitations=d.limitations,
-                               facts=facts, attempts=attempts)
-
-        return Explanation(verdict, text, "claude", check_passed=True,
-                           limitations=d.limitations, facts=facts, attempts=attempts)
-
+        session.attempts = 1
+        text, content = _ask_claude(client, session.messages)
+        return session.finish(client, text, content)
     except Exception as e:   # no key, network down, refusal, bad response...
-        return from_template(error=f"{type(e).__name__}: {e}")
+        return session.template(error=f"{type(e).__name__}: {e}")
+
+
+def explain_stream(
+    s: Scenario,
+    decision: Decision,
+    *,
+    client=None,
+    use_claude: bool = True,
+):
+    """Same as explain(), but streams Claude's first draft as it's written.
+
+    Yields ("delta", text_piece) while Claude writes, then exactly one
+    ("final", Explanation). The final text is ALWAYS checked: if the streamed
+    draft fails the number check, the final Explanation carries the retry or
+    the template instead, and `replaced` is True so the screen can swap it.
+    """
+    session = _Session(s, decision)
+    if not use_claude:
+        yield "final", session.template()
+        return
+    streamed = False
+    try:
+        client = client or _default_client()
+        session.attempts = 1
+        text, content = None, None
+        gen = _stream_claude(client, session.messages)
+        while True:
+            try:
+                piece = next(gen)
+            except StopIteration as done:
+                text, content = done.value
+                break
+            streamed = True
+            yield "delta", piece
+        final = session.finish(client, text, content)
+        final.replaced = final.source != "claude" or final.body != text
+        yield "final", final
+    except Exception as e:
+        final = session.template(error=f"{type(e).__name__}: {e}")
+        final.replaced = streamed
+        yield "final", final
 
 
 if __name__ == "__main__":

@@ -1,12 +1,19 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { CoachOut } from "@/lib/api";
+import type { DecisionEvent, DoneEvent } from "@/lib/api";
 import { ev, money, optionLabel, pct, type Unit } from "@/lib/format";
 
+/** What the coach has sent so far: the engine's decision, then the explanation as it streams. */
+export interface Answer {
+  decision: DecisionEvent;
+  draft: string;            // Claude's text so far (not yet checked)
+  done: DoneEvent | null;   // set when the final, checked explanation arrives
+}
+
 interface Props {
-  result: CoachOut | null;
-  asking: boolean;
+  answer: Answer | null;
+  waiting: boolean;         // asked, but the engine's decision hasn't arrived yet
   errors: string[];
   unit: Unit;
 }
@@ -20,10 +27,7 @@ function Thinking() {
   return (
     <div className="thinking" role="status">
       <span className="spinner" aria-hidden="true" />
-      <span>
-        {seconds < 3 ? "Running the numbers…" : "Writing your explanation…"} {seconds}s
-        <br /><span className="hint">The math takes a second or two; the explanation takes 10–20s.</span>
-      </span>
+      <span>Running the numbers… {seconds}s</span>
     </div>
   );
 }
@@ -38,9 +42,39 @@ function Meter({ label, value, color }: { label: string; value: number; color: s
   );
 }
 
-/** The coach's answer: verdict first, then the why, then every number. */
-export default function CoachPanel({ result, asking, errors, unit }: Props) {
-  if (asking) return <section className="panel" aria-live="polite"><Thinking /></section>;
+function Explanation({ answer }: { answer: Answer }) {
+  const { draft, done } = answer;
+  const text = done ? done.explanation : draft;
+  const paragraphs = text.split(/\n\s*\n/).filter((p) => p.trim());
+
+  return (
+    <div className="explanation">
+      {!done && (
+        <span className="checking" role="status">
+          <span className="spinner small" aria-hidden="true" />
+          {draft ? "Coach is writing… numbers get checked when it finishes" : "Coach is starting to write…"}
+        </span>
+      )}
+      {done?.replaced && (
+        <div className="callout" role="status">
+          The first draft had a number that didn&apos;t match the engine, so it was replaced with this checked version.
+        </div>
+      )}
+      <div aria-live="off">
+        {paragraphs.map((para, i) => (
+          <p key={i}>
+            {para}
+            {!done && i === paragraphs.length - 1 && <span className="cursor" aria-hidden="true" />}
+          </p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The coach's answer: verdict first, then the why (streaming), then every number. */
+export default function CoachPanel({ answer, waiting, errors, unit }: Props) {
+  if (waiting) return <section className="panel" aria-live="polite"><Thinking /></section>;
 
   if (errors.length > 0) {
     return (
@@ -51,7 +85,7 @@ export default function CoachPanel({ result, asking, errors, unit }: Props) {
     );
   }
 
-  if (!result) {
+  if (!answer) {
     return (
       <section className="panel">
         <h2 className="display">Your coach</h2>
@@ -64,17 +98,18 @@ export default function CoachPanel({ result, asking, errors, unit }: Props) {
     );
   }
 
-  const n = result.numbers;
-  const facingBet = (result.options.find((o) => o.action === "call")?.amount ?? 0) > 0;
-  const best = result.best;
+  const { decision, done } = answer;
+  const n = decision.numbers;
+  const facingBet = (decision.options.find((o) => o.action === "call")?.amount ?? 0) > 0;
+  const best = decision.best;
 
   return (
-    <section className="panel" aria-live="polite" aria-labelledby="verdict">
-      <div className="verdict">
+    <section className="panel" aria-labelledby="verdict">
+      <div className="verdict" aria-live="polite">
         <span className="eyebrow">Coach says</span>
         <span id="verdict" className="verdict-main display">{optionLabel(best.action, best.amount, unit)}</span>
         <span className="verdict-ev">Average result: <strong>{ev(best.ev, unit)}</strong> vs folding</span>
-        {result.close_spot && <span className="badge badge-close">Close spot</span>}
+        {decision.close_spot && <span className="badge badge-close">Close spot</span>}
       </div>
 
       <div className="meter">
@@ -82,11 +117,9 @@ export default function CoachPanel({ result, asking, errors, unit }: Props) {
         {facingBet && <Meter label="Needed to call" value={n.pot_odds} color="var(--muted)" />}
       </div>
 
-      <div className="explanation">
-        {result.explanation.split(/\n\s*\n/).map((para, i) => <p key={i}>{para}</p>)}
-      </div>
+      <Explanation answer={answer} />
 
-      {result.how_sure && <div className="callout"><strong>How sure: </strong>{result.how_sure}</div>}
+      {decision.how_sure && <div className="callout"><strong>How sure: </strong>{decision.how_sure}</div>}
 
       <div>
         <span className="eyebrow">Every option</span>
@@ -95,7 +128,7 @@ export default function CoachPanel({ result, asking, errors, unit }: Props) {
             <tr><th>Play</th><th className="num">EV</th><th className="num">They fold</th></tr>
           </thead>
           <tbody>
-            {result.options.map((o) => (
+            {decision.options.map((o) => (
               <tr key={`${o.action}-${o.amount}`} className={o.action === best.action && o.amount === best.amount ? "best" : ""}>
                 <td>{optionLabel(o.action, o.amount, unit)}</td>
                 <td className={`num ${o.ev < 0 ? "neg" : o.ev > 0 ? "pos" : ""}`}>{ev(o.ev, unit)}</td>
@@ -120,13 +153,17 @@ export default function CoachPanel({ result, asking, errors, unit }: Props) {
 
       <details className="limits">
         <summary>What this coach can&apos;t see yet</summary>
-        <ul>{result.limitations.map((l) => <li key={l}>{l}</li>)}</ul>
+        <ul>{decision.limitations.map((l) => <li key={l}>{l}</li>)}</ul>
       </details>
 
-      <span className="source">
-        {result.explained_by === "claude" ? "Explained by Claude · every number checked against the engine" : "Explained by template"}
-        {result.explain_note ? ` · ${result.explain_note}` : ""}
-      </span>
+      {done && (
+        <span className="source">
+          {done.explained_by === "claude"
+            ? "Explained by Claude · ✓ every number checked against the engine"
+            : "Explained by template"}
+          {done.explain_note ? ` · ${done.explain_note}` : ""}
+        </span>
+      )}
     </section>
   );
 }

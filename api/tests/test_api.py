@@ -129,6 +129,57 @@ def test_can_skip_claude_on_purpose():
     assert body["explain_note"] is None
 
 
+def parse_sse(text: str) -> list[tuple[str, dict]]:
+    """'event: x\\ndata: {...}\\n\\n' blocks -> [(x, {...}), ...]"""
+    import json
+    events = []
+    for block in text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines())
+        events.append((lines["event"], json.loads(lines["data"])))
+    return events
+
+
+def fake_streaming_claude(text):
+    message = SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=text)])
+
+    class Stream:
+        text_stream = iter([text[i:i + 10] for i in range(0, len(text), 10)])
+        def get_final_message(self): return message
+        def __enter__(self): return self
+        def __exit__(self, *exc): return False
+
+    return SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(stream=lambda **kw: Stream())))
+
+
+def test_stream_sends_decision_then_deltas_then_done():
+    text = "Against a Nit, just call: their raises are strong."
+    app.dependency_overrides[get_claude] = lambda: fake_streaming_claude(text)
+    r = client.post("/coach/stream", json=TOP_PAIR_VS_NIT)
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
+    events = parse_sse(r.text)
+    kinds = [k for k, _ in events]
+    assert kinds[0] == "decision" and kinds[-1] == "done"
+    assert set(kinds[1:-1]) == {"delta"}
+    decision = events[0][1]
+    assert decision["best"]["action"] == "call" and decision["verdict"].startswith("Call")
+    assert "".join(d["text"] for k, d in events if k == "delta") == text
+    done = events[-1][1]
+    assert done["explained_by"] == "claude" and done["replaced"] is False
+
+
+def test_stream_without_claude_sends_decision_and_template():
+    events = parse_sse(client.post("/coach/stream", json=TOP_PAIR_VS_NIT).text)
+    assert [k for k, _ in events] == ["decision", "done"]
+    assert events[-1][1]["explained_by"] == "template"
+
+
+def test_stream_bad_hand_is_a_normal_422():
+    r = client.post("/coach/stream", json={**TOP_PAIR_VS_NIT, "hero_cards": ["As", "Ah"]})
+    assert r.status_code == 422
+    assert any("duplicate" in e for e in r.json()["detail"]["errors"])
+
+
 def test_with_claude_the_explanation_comes_from_claude():
     def fake_create(**kwargs):
         return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(

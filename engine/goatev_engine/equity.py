@@ -251,7 +251,10 @@ def equity_by_combo(
     runouts_each = comb(52 - len(known) - 2, to_come)
     exact = to_come <= 2 and len(combos) * runouts_each <= MAX_EXACT_SHOWDOWNS
     rng = random.Random(seed)
-    hero_score_cache: dict[tuple, int] = {}   # runout -> hero's score (exact mode)
+    # Hero's score depends only on the runout, not on villain's hand. With <= 2 cards
+    # to come there are at most C(45,2) = 990 runouts, so remember each one.
+    cache_hero = to_come <= 2
+    hero_score_cache: dict[tuple, int] = {}
 
     out = []
     for combo in combos:
@@ -268,7 +271,7 @@ def equity_by_combo(
         score = n = 0.0
         for runout in runouts:
             full = board_t + list(runout)
-            if exact:
+            if cache_hero:
                 key = tuple(sorted(runout))
                 h = hero_score_cache.get(key)
                 if h is None:
