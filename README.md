@@ -18,7 +18,8 @@ with the exact math and a plain-language explanation, adjusted for the opponent 
 | Step 5: explanations — Claude explains the engine's numbers, code checks every number, template fallback | ✅ |
 | Engine 4C–4F: flop action narrows range, fold-rate sensitivity + override, villain re-raises, implied / reverse implied odds | ✅ |
 | API (FastAPI): /health, /villain-types, /validate, /coach | ✅ |
-| Frontend (Next.js): Scenario Builder, coach screen | ⏳ next |
+| Frontend (Next.js): Scenario Builder table, card picker, coach panel, BB/Chips, phone layout | ✅ |
+| Training mode, hand history, database, deploy | ⏳ next |
 | API, frontend, database, deploy | later |
 
 ## Engine
@@ -58,6 +59,14 @@ Then open http://localhost:8000/docs to try every endpoint in the browser.
 Settings (environment variables): `ANTHROPIC_API_KEY` (Claude explanations),
 `GOATEV_CORS_ORIGINS` (frontend addresses, default `http://localhost:3000`),
 `GOATEV_SAMPLES` (equity samples per villain hand, default 200).
+
+## Frontend
+
+```powershell
+cd frontend
+npm install
+npm run dev     # http://localhost:3000 (needs the API running on :8000)
+```
 
 ## Stack
 
