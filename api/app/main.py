@@ -6,6 +6,7 @@ main.py — GoatEV's own API: the "front desk" in front of the engine.
     POST /validate        check a hand while it's being built
     POST /coach           the main one: hand in -> verdict + options + explanation
     POST /coach/stream    same answer, streamed: numbers first, then the explanation word by word
+    POST /training/deal   Training mode: a random practice spot, already solved
 
 Run it locally (from the api folder):
     python -m uvicorn app.main:app --reload
@@ -14,6 +15,8 @@ then open http://localhost:8000/docs to try every endpoint in the browser.
 
 import json
 import os
+import random
+from dataclasses import asdict
 from functools import lru_cache
 from pathlib import Path
 
@@ -26,10 +29,11 @@ from goatev_engine.decision import Decision, Option, decide
 from goatev_engine.explain import Explanation, explain, explain_stream, verdict_line
 from goatev_engine.facts import fold_sensitivity_sentence
 from goatev_engine.scenario import Scenario, ScenarioError
+from goatev_engine.training import deal_spot
 from goatev_engine.villains import PROFILES, villain_range
 
 from .schemas import (
-    CoachIn, CoachOut, HandIn, OptionOut, ValidateOut, VillainTypeOut,
+    CoachIn, CoachOut, DealIn, DealOut, HandIn, OptionOut, ValidateOut, VillainTypeOut,
 )
 
 # Secrets and settings live in GoatEV/.env (never committed - see .env.example).
@@ -175,6 +179,16 @@ def coach(req: CoachIn, samples: int = Depends(get_samples), claude=Depends(get_
     s, d = run_engine(req, samples)
     e = explain(s, d, client=claude, use_claude=req.explain_with_claude and claude is not None)
     return CoachOut(**engine_part(s, d), **explanation_part(e, req.explain_with_claude, claude))
+
+
+@app.post("/training/deal", response_model=DealOut)
+def training_deal(req: DealIn, samples: int = Depends(get_samples)):
+    """Deal a random practice spot and solve it. The answer comes along so the
+    app can grade you instantly; it stays hidden until you pick a play."""
+    rng = random.Random(req.seed)
+    s = deal_spot(rng, street=req.street, villain_type=req.villain_type)
+    d = decide(s, samples=samples)
+    return DealOut(hand=HandIn(**asdict(s)), verdict=verdict_line(s, d), **engine_part(s, d))
 
 
 def sse(event: str, data: dict) -> str:

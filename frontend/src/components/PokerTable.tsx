@@ -57,10 +57,12 @@ interface Props {
   heroCards: (string | null)[];
   board: (string | null)[];
   unit: Unit;
-  onPickCard: (target: { kind: "hero" | "board"; index: number }) => void;
-  onPickVillain: (seat: Position) => void;
-  onAskCoach: () => void;
-  asking: boolean;
+  villainLabel?: string;            // e.g. "Nit"; defaults to "Villain"
+  // Leave these out for a read-only table (Training mode).
+  onPickCard?: (target: { kind: "hero" | "board"; index: number }) => void;
+  onPickVillain?: (seat: Position) => void;
+  onAskCoach?: () => void;
+  asking?: boolean;
 }
 
 export default function PokerTable(p: Props) {
@@ -84,9 +86,9 @@ export default function PokerTable(p: Props) {
               size="board"
               card={p.board[i] ?? null}
               slotName={`Flop card ${i + 1}`}
-              emptyText={p.street === "flop" ? "Flop" : "—"}
+              emptyText={p.street === "flop" ? "Flop" : ""}
               disabled={p.street !== "flop"}
-              onClick={() => p.onPickCard({ kind: "board", index: i })}
+              onClick={p.onPickCard && (() => p.onPickCard!({ kind: "board", index: i }))}
             />
           ))}
           <div className="card board-size empty" aria-hidden="true">Turn</div>
@@ -117,7 +119,7 @@ export default function PokerTable(p: Props) {
               <div className="seat-box">
                 <div className="seat-avatar">{LABEL[seat]}</div>
                 <div style={{ display: "flex", flexDirection: "column" }}>
-                  <span className="seat-name">Villain</span>
+                  <span className="seat-name">{p.villainLabel ?? "Villain"}</span>
                   <span className="seat-stack">{money(p.villainStack, p.unit)}</span>
                 </div>
               </div>
@@ -125,23 +127,31 @@ export default function PokerTable(p: Props) {
             </div>
           );
         }
-        return (
+        const box = (
+          <div className="seat-box">
+            <div className="seat-avatar">{LABEL[seat]}</div>
+            <span className="seat-tag">FOLDED</span>
+          </div>
+        );
+        return p.onPickVillain ? (
           <button
             key={seat}
             type="button"
             className="seat folded"
             style={at(spot.d, spot.m)}
-            onClick={() => p.onPickVillain(seat)}
+            onClick={() => p.onPickVillain!(seat)}
             aria-label={`${LABEL[seat]}, folded. Make this seat the villain`}
           >
-            <div className="seat-box">
-              <div className="seat-avatar">{LABEL[seat]}</div>
-              <span className="seat-tag">FOLDED</span>
-            </div>
+            {box}
           </button>
+        ) : (
+          <div key={seat} className="seat folded" style={at(spot.d, spot.m)} aria-label={`${LABEL[seat]}, folded`}>
+            {box}
+          </div>
         );
       })}
 
+      {/* Hidden on phones (CSS): no room, and the villain's tag already shows the bet */}
       {p.toCall > 0 && (
         <div className="bet-chips" style={towardCenter(villainSpot, 0.42)}>
           <svg width="34" height="26" viewBox="0 0 34 26" aria-hidden="true">
@@ -165,11 +175,12 @@ export default function PokerTable(p: Props) {
             card={p.heroCards[i] ?? null}
             slotName={i === 0 ? "Your first card" : "Your second card"}
             emptyText="Your card"
-            onClick={() => p.onPickCard({ kind: "hero", index: i })}
+            onClick={p.onPickCard && (() => p.onPickCard!({ kind: "hero", index: i }))}
           />
         ))}
       </div>
 
+      {p.onAskCoach && (
       <button type="button" className="table-coach" onClick={p.onAskCoach} disabled={p.asking}>
         <span className="icon">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FF6B76" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -179,6 +190,7 @@ export default function PokerTable(p: Props) {
         </span>
         Ask coach
       </button>
+      )}
     </div>
   );
 }

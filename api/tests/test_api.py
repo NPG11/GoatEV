@@ -180,6 +180,31 @@ def test_stream_bad_hand_is_a_normal_422():
     assert any("duplicate" in e for e in r.json()["detail"]["errors"])
 
 
+def test_training_deal_returns_a_solved_spot():
+    r = client.post("/training/deal", json={"seed": 5})
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body["hand"]["hero_cards"]) == 2
+    actions = {o["action"] for o in body["options"]}
+    assert "fold" in actions or "check" in actions       # facing a bet, or not
+    assert len(actions) >= 2
+    assert body["best"] in body["options"]
+    # The dealt hand is itself a valid hand the coach accepts.
+    assert client.post("/validate", json=body["hand"]).json()["valid"]
+
+
+def test_training_deal_filters_and_seed():
+    a = client.post("/training/deal", json={"seed": 11, "street": "flop", "villain_type": "maniac"}).json()
+    b = client.post("/training/deal", json={"seed": 11, "street": "flop", "villain_type": "maniac"}).json()
+    assert a["hand"] == b["hand"]                               # same seed, same spot
+    assert a["hand"]["street"] == "flop" and len(a["hand"]["board"]) == 3
+    assert a["hand"]["villain_type"] == "maniac"
+
+
+def test_training_deal_rejects_bad_filters():
+    assert client.post("/training/deal", json={"street": "river"}).status_code == 422
+
+
 def test_with_claude_the_explanation_comes_from_claude():
     def fake_create(**kwargs):
         return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(

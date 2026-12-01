@@ -328,7 +328,8 @@ def decide(s: Scenario, *, samples: int = 200, seed: int = 0,
             sizes = [bb * s.big_blind - posted for bb in PREFLOP_RAISE_TO_BB]
             kind = "raise"
         else:
-            sizes = [round(f * s.pot, 2) for f in FLOP_BET_SIZES]
+            # Whole dollars, like real live bets ($5, not $4.95)
+            sizes = sorted({max(1.0, float(round(f * s.pot))) for f in FLOP_BET_SIZES})
             kind = "bet"
         for risk in sizes:
             if 0 < risk < s.hero_stack:

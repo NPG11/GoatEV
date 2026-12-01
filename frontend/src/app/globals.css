@@ -75,6 +75,11 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   color: var(--text-2); font-size: 12px; font-weight: 700;
 }
 .segmented button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
+.page-tabs a {
+  padding: 8px 16px; border-radius: 999px; color: var(--text-2); font-size: 14px; font-weight: 500; text-decoration: none;
+}
+.page-tabs a[aria-current="page"] { background: var(--text); color: var(--bg); font-weight: 600; }
+@media (max-width: 599px) { .page-tabs { order: 3; width: 100%; justify-content: center; } }
 
 .page-title { padding: 24px 32px 4px; display: flex; flex-direction: column; gap: 6px; }
 .page-title h1 { margin: 0; font-size: 32px; }
@@ -237,7 +242,8 @@ button.card:hover:not(:disabled) { filter: brightness(1.05); outline: 2px solid 
   .seat-status { font-size: 9.5px; padding: 3px 8px; }
   .facedown { margin-bottom: -14px; }
   .facedown span { width: 20px; height: 28px; border-width: 1.5px; border-radius: 4px; }
-  .dealer, .bet-chips { left: var(--mx); top: var(--my); }
+  .dealer { left: var(--mx); top: var(--my); }
+  .bet-chips { display: none; }   /* the villain's red tag shows the bet on phones */
   .dealer { width: 22px; height: 22px; font-size: 11px; }
   .hero-cards { top: 74%; gap: 1.5cqw; }
   /* Phone design (390px table): board 50x72 (5 slots), hero 70x100 */
@@ -346,5 +352,29 @@ details.limits ul { margin: 10px 0 0; padding-left: 18px; font-size: 13px; line-
 }
 .picker-actions { display: flex; gap: 10px; justify-content: flex-end; }
 .btn-ghost { padding: 11px 18px; border-radius: 12px; background: var(--surface-3); border: 1px solid rgba(255,255,255,0.1); font-weight: 600; min-height: 44px; }
+
+/* ---------- Training ---------- */
+.action-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.action-btn {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 10px; min-height: 56px;
+  border-radius: 14px; background: var(--surface-3); border: 1px solid var(--line-strong);
+  font-size: 16px; font-weight: 600;
+}
+.action-btn.aggressive { background: #2A0E13; border-color: var(--accent-line); }
+.action-btn:hover:not(:disabled) { border-color: var(--accent-text); }
+.action-btn:disabled { opacity: 1; cursor: default; }
+.action-btn.picked { outline: 2px solid var(--text); outline-offset: 2px; }
+.action-btn.is-best { border: 2px solid var(--good); }
+.action-ev { font-family: var(--font-display); font-size: 14px; }
+
+.grade { display: flex; flex-direction: column; gap: 8px; padding: 18px; border-radius: 16px; border: 2px solid; outline: none; }
+.grade-title { font-size: 24px; }
+.grade-best, .grade-close { border-color: var(--good); background: rgba(74, 222, 128, 0.07); }
+.grade-best .grade-title, .grade-close .grade-title { color: var(--good); }
+.grade-small { border-color: rgba(250, 204, 21, 0.6); background: rgba(250, 204, 21, 0.07); }
+.grade-small .grade-title { color: #FDE68A; }
+.grade-mistake { border-color: var(--accent); background: rgba(225, 29, 46, 0.08); }
+.grade-mistake .grade-title { color: var(--accent-text); }
+.grade-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; margin-top: 6px; }
 
 .footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 0 32px 24px; font-size: 12px; color: var(--muted); }

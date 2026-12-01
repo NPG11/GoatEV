@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import AppShell from "@/components/AppShell";
 import CardPicker from "@/components/CardPicker";
 import CoachPanel, { type Answer } from "@/components/CoachPanel";
 import HandForm, { type HandState } from "@/components/HandForm";
 import PokerTable from "@/components/PokerTable";
-import { ApiError, streamCoach, validateHand, type HandIn, type Position } from "@/lib/api";
+import { ApiError, VILLAIN_LABEL, streamCoach, validateHand, type HandIn, type Position } from "@/lib/api";
 import type { Unit } from "@/lib/format";
 
 // Starts on a real example so the screen isn't empty.
@@ -133,34 +134,7 @@ export default function Home() {
   }
 
   return (
-    <div className="shell">
-      <nav className="rail" aria-label="Main">
-        <div className="rail-logo" aria-hidden="true">
-          <svg width="22" height="22" viewBox="0 0 24 24"><path d="M12 2C9 6 3 9.5 3 14a4.5 4.5 0 0 0 7.6 3.3c-.3 1.9-1 3.3-2.3 4.7h7.4c-1.3-1.4-2-2.8-2.3-4.7A4.5 4.5 0 0 0 21 14c0-4.5-6-8-9-12z" fill="#FFF" /></svg>
-        </div>
-        <button type="button" className="rail-btn" aria-label="Scenario builder" aria-current="page">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M12 7v10M7 12h10" /><rect x="3" y="3" width="18" height="18" rx="5" /></svg>
-        </button>
-        <button type="button" className="rail-btn" aria-label="Training (coming soon)" disabled>
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="6" /><rect x="8" y="10" width="8" height="4" rx="2" /></svg>
-        </button>
-        <button type="button" className="rail-btn" aria-label="Hand history (coming soon)" disabled>
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7" /><path d="M3 4v4h4" /><path d="M12 8v4l3 2" /></svg>
-        </button>
-      </nav>
-
-      <main className="main">
-        <header className="topbar">
-          <div className="brand">
-            <span className="brand-name display">Goat<span>EV</span></span>
-            <span className="eyebrow">Poker coach</span>
-          </div>
-          <div className="segmented" role="group" aria-label="Show amounts in">
-            <button type="button" aria-pressed={unit === "bb"} onClick={() => setUnit("bb")}>BB</button>
-            <button type="button" aria-pressed={unit === "chips"} onClick={() => setUnit("chips")}>Chips</button>
-          </div>
-        </header>
-
+    <AppShell unit={unit} onUnit={setUnit}>
         <div className="page-title">
           <h1 className="display">Scenario builder</h1>
           <p>9-max · No-limit Hold&apos;em · Cash · $1/$2 · Rebuild a hand from your session and ask the coach.</p>
@@ -180,6 +154,7 @@ export default function Home() {
               heroCards={hand.heroCards}
               board={hand.board}
               unit={unit}
+              villainLabel={VILLAIN_LABEL[hand.villainType]}
               onPickCard={setPicking}
               onPickVillain={(seat) => update({ villainPosition: seat })}
               onAskCoach={onAskCoach}
@@ -196,12 +171,6 @@ export default function Home() {
           </div>
         </div>
 
-        <footer className="footer">
-          <span>No real money. Just better decisions.</span>
-          <span>Blinds $1 / $2 · 1 BB = $2</span>
-        </footer>
-      </main>
-
       {picking && (
         <CardPicker
           title={picking.kind === "hero" ? `Your card ${picking.index + 1}` : `Flop card ${picking.index + 1}`}
@@ -211,6 +180,6 @@ export default function Home() {
           onClose={() => setPicking(null)}
         />
       )}
-    </div>
+    </AppShell>
   );
 }

@@ -55,6 +55,13 @@ class CoachIn(HandIn):
         True, description="False = skip Claude and use the template explanation")
 
 
+class DealIn(BaseModel):
+    """Training mode: what kind of spot to deal. Leave a field out for 'any'."""
+    street: Street | None = None
+    villain_type: VillainType | None = None
+    seed: int | None = Field(None, description="Same seed = same spot (for sharing or tests)")
+
+
 # ---------------------------------------------------------------------------
 # What the app gets back
 # ---------------------------------------------------------------------------
@@ -82,6 +89,18 @@ class OptionOut(BaseModel):
     folds_needed_for_bluff: float | None = None
     villain_reraises: float | None = None
     answer_to_reraise: str | None = None
+
+
+class DealOut(BaseModel):
+    """A practice spot plus the engine's full answer (the app hides it until you choose)."""
+    hand: HandIn
+    verdict: str
+    best: OptionOut
+    close_spot: bool
+    options: list[OptionOut]
+    numbers: dict
+    how_sure: str | None
+    limitations: list[str]
 
 
 class CoachOut(BaseModel):

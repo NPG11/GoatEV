@@ -19,7 +19,9 @@ with the exact math and a plain-language explanation, adjusted for the opponent 
 | Engine 4C–4F: flop action narrows range, fold-rate sensitivity + override, villain re-raises, implied / reverse implied odds | ✅ |
 | API (FastAPI): /health, /villain-types, /validate, /coach | ✅ |
 | Frontend (Next.js): Scenario Builder table, card picker, coach panel, BB/Chips, phone layout | ✅ |
-| Training mode, hand history, database, deploy | ⏳ next |
+| Streaming explanations (verdict in ~1s, text types in, checked at the end) | ✅ |
+| Training mode v1: random preflop/flop spots, filters, instant grading, session stats | ✅ |
+| Hand history + database (Postgres), deploy | ⏳ next |
 | API, frontend, database, deploy | later |
 
 ## Engine

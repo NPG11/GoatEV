@@ -7,6 +7,9 @@ export const POSITIONS = ["UTG", "UTG1", "MP", "LJ", "HJ", "CO", "BTN", "SB", "B
 export type Position = (typeof POSITIONS)[number];
 
 export type VillainType = "unknown" | "nit" | "calling_station" | "lag" | "maniac";
+export const VILLAIN_LABEL: Record<VillainType, string> = {
+  unknown: "Unknown", nit: "Nit", calling_station: "Calling station", lag: "LAG", maniac: "Maniac",
+};
 export type VillainAction = "open" | "call" | "3bet" | "call_3bet" | "4bet" | "limp";
 export type Street = "preflop" | "flop";
 
@@ -60,6 +63,7 @@ export interface CoachOut {
     villain_max_fold: number;
     villain_type: string;
     realization: number;
+    in_position: boolean;
     implied_odds_bonus: number;
     reverse_implied_penalty: number;
     [key: string]: unknown;
@@ -183,3 +187,21 @@ export async function streamCoach(hand: CoachIn, on: StreamHandlers, signal?: Ab
 
 export const validateHand = (hand: HandIn, signal?: AbortSignal) =>
   post<ValidateOut>("/validate", hand, signal);
+
+// ---------------------------------------------------------------------------
+// Training mode
+// ---------------------------------------------------------------------------
+
+export interface DealIn {
+  street?: Street | null;
+  villain_type?: VillainType | null;
+  seed?: number | null;
+}
+
+/** A practice spot plus the engine's answer (kept hidden until the player chooses). */
+export type DealOut = Omit<CoachOut, "explanation" | "explained_by" | "explain_note" | "claude_attempts"> & {
+  hand: HandIn;
+};
+
+export const dealSpot = (filters: DealIn, signal?: AbortSignal) =>
+  post<DealOut>("/training/deal", filters, signal);
